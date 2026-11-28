@@ -4,7 +4,10 @@ Upload PDFs, ask questions in plain language, and get answers where every claim
 links to the exact sentences it came from. A retrieval-augmented generation
 (RAG) app built with React, FastAPI, PostgreSQL (pgvector) and Claude.
 
-![DocQA welcome screen](docs/welcome.png)
+**Live demo:** <https://gagan.mmigm.com/docqa/> (use the sample handbook to try
+it without uploading anything)
+
+![A cited answer in DocQA, with the supporting sentences highlighted in the source passage](docs/answer.jpg)
 
 ## Features
 
@@ -148,7 +151,9 @@ All settings are environment variables, read from `.env` at the repository root.
 ## Deployment
 
 The app is one Docker image plus a PostgreSQL database with pgvector, so it
-runs anywhere containers do.
+runs anywhere containers do. The live demo runs on a 2 GB AWS Lightsail server
+behind Caddy at `/docqa/`, sharing one PostgreSQL database with the other
+portfolio projects.
 
 - **Memory.** Plan for about 1 GB. The process uses roughly 420 MB once the
   embedding model is loaded, measured on a 512 MB host where it fit with little
