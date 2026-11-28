@@ -112,12 +112,14 @@ downloaded the first time a document is added.
 ### Tests
 
 ```bash
+docker compose up -d db             # the tests use this database
 cd backend && python -m pytest      # API, chunking, database, prompt building
 cd frontend && npm run build        # type-check and production build
 ```
 
-The tests need no setup and no network: they start a throwaway PostgreSQL
-server with pgvector, and embeddings use a small dependency-free lexical
+The tests run against real PostgreSQL with pgvector, each in a schema of its
+own that is dropped afterwards (set `TEST_DATABASE_URL` to use another
+database). They need no network: embeddings use a small dependency-free lexical
 embedder. Claude is replaced by a stub, and a set of tests runs the real
 Anthropic SDK against replayed event streams to check the request shape and
 the citation handling.

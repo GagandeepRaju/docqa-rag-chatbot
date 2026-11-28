@@ -1,3 +1,4 @@
+import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -78,6 +79,7 @@ def test_two_schemas_in_one_database_do_not_mix():
 
 
 def test_changing_embedding_size_is_reported_clearly():
-    new_store(dim=256, schema="test_dim_check")
+    schema = f"test_dim_{uuid.uuid4().hex[:8]}"
+    new_store(dim=256, schema=schema)
     with pytest.raises(RuntimeError, match="256-dimensional"):
-        new_store(dim=384, schema="test_dim_check")
+        new_store(dim=384, schema=schema)

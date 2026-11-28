@@ -1,17 +1,18 @@
 """Shared fixtures: the real app wired to offline stand-ins.
 
 - Embeddings use the dependency-free HashEmbedder (no model download).
-- PostgreSQL with pgvector runs as a throwaway local server, and every app
-  under test gets a schema of its own.
+- PostgreSQL with pgvector is real: the database from `docker compose up -d db`
+  by default, or the one named by TEST_DATABASE_URL. Every app under test gets
+  a schema of its own, dropped when the test session ends.
 - Claude is replaced by FakeLLM, which emits real Anthropic SDK event objects
   so the streaming code is exercised against the SDK's actual types.
 """
 
-import tempfile
+import os
 import uuid
 from types import SimpleNamespace
 
-import pixeltable_pgserver
+import psycopg
 import pytest
 from anthropic.types import (
     CitationsDelta,
@@ -97,19 +98,31 @@ class FakeLLM:
         return _FakeStream(self.events)
 
 
-_server = None
-
-
-def database_url() -> str:
-    """Start the throwaway PostgreSQL server on first use; reuse it afterwards."""
-    global _server
-    if _server is None:
-        _server = pixeltable_pgserver.get_server(tempfile.mkdtemp(prefix="docqa-pg-"))
-    return _server.get_uri()
+DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL", "postgresql://postgres:postgres@localhost:5432/portfolio"
+)
+_stores: list[tuple[VectorStore, str]] = []
 
 
 def new_store(dim: int = HashEmbedder().dim, schema: str | None = None) -> VectorStore:
-    return VectorStore(database_url(), dim, schema or f"test_{uuid.uuid4().hex[:12]}")
+    schema = schema or f"test_{uuid.uuid4().hex[:12]}"
+    store = VectorStore(DATABASE_URL, dim, schema)
+    _stores.append((store, schema))
+    return store
+
+
+@pytest.fixture(scope="session", autouse=True)
+def drop_test_schemas():
+    yield
+    for store, _ in _stores:
+        store.close()
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+        for schema in {schema for _, schema in _stores}:
+            conn.execute(
+                psycopg.sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
+                    psycopg.sql.Identifier(schema)
+                )
+            )
 
 
 def make_settings(**overrides) -> Settings:
