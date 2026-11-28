@@ -32,9 +32,13 @@ export function Answer({ message, selectedSource, onSelectSource }: Props) {
         <p className="answer-text">
           {message.segments.map((segment) => {
             const sources = [...new Set(segment.citations.map((c) => c.source))];
+            // Citation markers sit right after the words, before any line
+            // break that ends the paragraph.
+            const body = segment.text.trimEnd();
+            const trailing = segment.text.slice(body.length);
             return (
               <Fragment key={segment.block}>
-                <span>{segment.text}</span>
+                <span>{body}</span>
                 {sources.map((source) => {
                   const number = order.indexOf(source) + 1;
                   return (
@@ -50,6 +54,7 @@ export function Answer({ message, selectedSource, onSelectSource }: Props) {
                     </button>
                   );
                 })}
+                {trailing}
               </Fragment>
             );
           })}

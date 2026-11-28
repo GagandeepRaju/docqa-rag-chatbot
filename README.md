@@ -70,7 +70,7 @@ that was really retrieved.
 | Embeddings | `fastembed` running `BAAI/bge-small-en-v1.5` locally |
 | Vector database | Qdrant: embedded mode locally, Qdrant server or Cloud in production |
 | Packaging | Docker (single image), Docker Compose, Render Blueprint |
-| Quality | pytest (26 tests), GitHub Actions CI |
+| Quality | pytest (30 tests), GitHub Actions CI |
 
 ## Quick start with Docker
 
