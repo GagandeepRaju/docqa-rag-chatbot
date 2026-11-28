@@ -1,0 +1,634 @@
+/*
+  Design notes
+  - Two voices: a grotesque for the interface and answers, a serif for text
+    quoted from the user's documents. Serif always means "this is the source".
+  - One loud element: highlighter yellow. It marks cited sentences and the
+    citation numbers that lead to them, and is used nowhere else.
+*/
+
+:root {
+  --paper: #f7f8fa;
+  --surface: #ffffff;
+  --ink: #14213d;
+  --slate: #5c677d;
+  --rule: #d8dee9;
+  --marker: #ffe45c;
+  --focus: #2449c7;
+  --danger: #a3261e;
+
+  --font-ui: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  --font-source: "Source Serif 4 Variable", Georgia, serif;
+
+  --step--1: 0.8125rem;
+  --step-0: 1rem;
+  --step-1: 1.1875rem;
+  --step-2: 1.5rem;
+  --step-3: 2.25rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--step-0);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+p,
+ul,
+ol,
+figure {
+  margin: 0;
+}
+
+ul,
+ol {
+  padding: 0;
+  list-style: none;
+}
+
+button,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* ---- Frame ------------------------------------------------------------- */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  gap: 1.5rem;
+  min-height: 3.5rem;
+  padding: 0.5rem 1.5rem;
+  border-bottom: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--step-1);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.brand-mark {
+  width: 1.1rem;
+  height: 0.55rem;
+  border-radius: 2px;
+  background: var(--marker);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+
+.desk {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 27rem);
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---- Buttons ----------------------------------------------------------- */
+
+.button {
+  padding: 0.55rem 1rem;
+  border: 1px solid var(--ink);
+  border-radius: 8px;
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.button:disabled {
+  opacity: 0.45;
+}
+
+.button-quiet {
+  border-color: var(--rule);
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.button-quiet:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+/* ---- Document shelf ---------------------------------------------------- */
+
+.shelf {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+  margin-left: auto;
+}
+
+.shelf-list {
+  display: flex;
+  gap: 0.5rem;
+  min-width: 0;
+  overflow-x: auto;
+  padding: 2px;
+}
+
+.shelf-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex: none;
+  padding: 0.25rem 0.35rem 0.25rem 0.7rem;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  font-size: var(--step--1);
+}
+
+.shelf-name {
+  max-width: 14rem;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shelf-meta {
+  color: var(--slate);
+}
+
+.shelf-remove {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--slate);
+}
+
+.shelf-remove:hover {
+  background: var(--paper);
+  color: var(--danger);
+}
+
+/* ---- Notices ----------------------------------------------------------- */
+
+.notice {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.6rem 1.5rem;
+  border-bottom: 1px solid var(--rule);
+  background: #fdf3f2;
+  color: var(--danger);
+  font-size: var(--step--1);
+}
+
+.notice-dismiss {
+  border: 0;
+  background: none;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+/* ---- Conversation ------------------------------------------------------ */
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.thread {
+  flex: 1;
+  overflow-y: auto;
+  padding: 2.5rem clamp(1.25rem, 5vw, 4rem) 1.5rem;
+}
+
+.exchanges,
+.welcome,
+.starter {
+  max-width: 42rem;
+}
+
+.question {
+  font-size: var(--step-1);
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.005em;
+}
+
+.exchanges > .question:not(:first-child) {
+  margin-top: 2.5rem;
+  padding-top: 2rem;
+  border-top: 1px solid var(--rule);
+}
+
+.answer {
+  margin-top: 0.75rem;
+}
+
+.answer-text {
+  white-space: pre-wrap;
+}
+
+.answer-status,
+.answer-note {
+  color: var(--slate);
+  font-size: var(--step--1);
+}
+
+.answer-note {
+  margin-top: 0.5rem;
+}
+
+.answer-error {
+  margin-top: 0.5rem;
+  color: var(--danger);
+}
+
+.caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  background: var(--ink);
+  vertical-align: text-bottom;
+  animation: blink 1s steps(2) infinite;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
+/* ---- Citations: the one loud element ----------------------------------- */
+
+.cite {
+  display: inline-grid;
+  place-items: center;
+  min-width: 1.5em;
+  height: 1.5em;
+  margin: 0 0.15em;
+  padding: 0 0.3em;
+  border: 0;
+  border-radius: 4px;
+  background: var(--marker);
+  color: var(--ink);
+  font-size: 0.75em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  vertical-align: 0.12em;
+}
+
+.cite[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--marker);
+}
+
+mark {
+  padding: 0.08em 0.12em;
+  border-radius: 0.2em 0.35em 0.25em 0.3em;
+  background: var(--marker);
+  color: inherit;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* ---- Composer ---------------------------------------------------------- */
+
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  max-width: 46rem;
+  margin: 0 clamp(1.25rem, 5vw, 4rem) 1.5rem;
+  padding: 0.5rem;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.composer:focus-within {
+  border-color: var(--ink);
+}
+
+.composer textarea {
+  flex: 1;
+  min-height: 2.5rem;
+  max-height: 9rem;
+  padding: 0.5rem 0.6rem;
+  border: 0;
+  background: none;
+  line-height: 1.45;
+  resize: none;
+  field-sizing: content;
+}
+
+.composer textarea:focus {
+  outline: none;
+}
+
+.composer textarea::placeholder {
+  color: var(--slate);
+}
+
+/* ---- Empty states ------------------------------------------------------ */
+
+.welcome h1,
+.starter h1 {
+  max-width: 22ch;
+  font-size: clamp(1.75rem, 3.4vw, var(--step-3));
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+
+.welcome {
+  border-radius: 14px;
+  outline: 2px dashed transparent;
+  outline-offset: 1rem;
+}
+
+.welcome[data-dragging="true"] {
+  outline-color: var(--ink);
+}
+
+.welcome-lead {
+  max-width: 34rem;
+  margin-top: 1rem;
+  color: var(--slate);
+  font-size: var(--step-1);
+  line-height: 1.45;
+}
+
+.welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 1.75rem;
+}
+
+.welcome-limits {
+  margin-top: 0.9rem;
+  color: var(--slate);
+  font-size: var(--step--1);
+}
+
+.specimen {
+  margin-top: 3rem;
+  padding: 1.5rem;
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.specimen figcaption {
+  margin-bottom: 1rem;
+  color: var(--slate);
+  font-size: var(--step--1);
+}
+
+.specimen .answer-text {
+  margin-top: 0.6rem;
+}
+
+.specimen .passage-text {
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--rule);
+}
+
+.suggestions {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+}
+
+.suggestions button {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: var(--surface);
+  text-align: left;
+}
+
+.suggestions button:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+/* ---- Source panel ------------------------------------------------------ */
+
+.sources {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 1.5rem;
+  border-left: 1px solid var(--rule);
+  background: var(--surface);
+}
+
+.sources-head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2rem;
+}
+
+.sources-head h2 {
+  font-size: var(--step-0);
+  font-weight: 700;
+}
+
+.sources-tabs {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.sources-tabs .cite {
+  margin: 0;
+  font-size: var(--step--1);
+}
+
+.sources-close {
+  display: none;
+  margin-left: auto;
+  border: 0;
+  background: none;
+  font-weight: 600;
+  text-decoration: underline;
+}
+
+.sources-empty {
+  margin-top: 1rem;
+  color: var(--slate);
+}
+
+.passage {
+  margin-top: 1.25rem;
+}
+
+.passage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-bottom: 0.75rem;
+  border-bottom: 1px solid var(--rule);
+  font-size: var(--step--1);
+}
+
+.passage-file {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.passage-page {
+  flex: none;
+  color: var(--slate);
+}
+
+.passage-text {
+  font-family: var(--font-source);
+  font-size: 1.0625rem;
+  line-height: 1.7;
+}
+
+.passage .passage-text {
+  margin-top: 1rem;
+}
+
+.passage-heading {
+  display: block;
+  margin-top: 0.9em;
+  font-weight: 650;
+}
+
+.passage-heading:first-child {
+  margin-top: 0;
+}
+
+.passage-foot {
+  margin-top: 1.25rem;
+  color: var(--slate);
+  font-size: var(--step--1);
+}
+
+/* ---- Small screens: the source panel becomes a bottom sheet ------------- */
+
+@media (max-width: 899px) {
+  .top {
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    padding-inline: 1rem;
+  }
+
+  .shelf {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .shelf-list {
+    flex: 1;
+  }
+
+  .desk {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .thread {
+    padding-top: 1.5rem;
+  }
+
+  .composer {
+    margin-bottom: 1rem;
+  }
+
+  .sources {
+    position: fixed;
+    inset: auto 0 0 0;
+    max-height: 62dvh;
+    border-top: 1px solid var(--ink);
+    border-left: 0;
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -12px 40px rgb(20 33 61 / 0.18);
+    transform: translateY(105%);
+    visibility: hidden;
+    transition:
+      transform 0.22s ease-out,
+      visibility 0.22s;
+  }
+
+  .sources[data-open="true"] {
+    transform: none;
+    visibility: visible;
+  }
+
+  .sources-close {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caret {
+    animation: none;
+  }
+
+  .sources {
+    transition: none;
+  }
+}

@@ -1,0 +1,14 @@
+# Run the whole app locally:  docker compose up --build
+# Then open http://localhost:8000
+services:
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file: .env
+    volumes:
+      # Keeps uploaded documents between restarts.
+      - docqa-data:/app/data
+
+volumes:
+  docqa-data:

@@ -1,0 +1,21 @@
+# Secrets
+.env
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node
+node_modules/
+frontend/dist/
+
+# Local data: vector database and built frontend copied for the API
+data/
+backend/static/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
