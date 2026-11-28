@@ -301,6 +301,9 @@ export default function App() {
                   Drop files anywhere here. PDFs with selectable text, up to{" "}
                   {health?.limits.max_upload_mb ?? 10} MB and {health?.limits.max_pages ?? 150}{" "}
                   pages each.
+                  {health && health.limits.retention_hours > 0 && (
+                    <> Uploads are deleted after {health.limits.retention_hours} hours.</>
+                  )}
                 </p>
 
                 <figure className="specimen">

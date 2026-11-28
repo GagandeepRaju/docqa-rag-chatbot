@@ -1,4 +1,5 @@
 import json
+import time
 
 from fastapi.testclient import TestClient
 
@@ -26,6 +27,21 @@ def test_health_reports_configuration(client):
     assert body["status"] == "ok"
     assert body["llm_configured"] is True
     assert body["embeddings"].startswith("hash")
+    assert body["limits"]["retention_hours"] == 24
+
+
+def test_expired_uploads_are_deleted_when_the_app_starts(llm, sample_pdf):
+    # A retention period this short has already passed by the next startup.
+    app = make_app(llm=llm, retention_hours=1e-9)
+    with TestClient(app) as client:
+        upload(client, sample_pdf)
+        assert len(client.get("/api/documents", headers=ALICE).json()) == 1
+    with TestClient(app) as client:  # restart: the purge runs again
+        for _ in range(50):
+            if not client.get("/api/documents", headers=ALICE).json():
+                break
+            time.sleep(0.05)
+        assert client.get("/api/documents", headers=ALICE).json() == []
 
 
 def test_session_header_is_required(client):

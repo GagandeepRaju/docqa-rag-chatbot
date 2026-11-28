@@ -1,13 +1,17 @@
 """Shared fixtures: the real app wired to offline stand-ins.
 
 - Embeddings use the dependency-free HashEmbedder (no model download).
-- Qdrant runs in memory.
+- PostgreSQL with pgvector runs as a throwaway local server, and every app
+  under test gets a schema of its own.
 - Claude is replaced by FakeLLM, which emits real Anthropic SDK event objects
   so the streaming code is exercised against the SDK's actual types.
 """
 
+import tempfile
+import uuid
 from types import SimpleNamespace
 
+import pixeltable_pgserver
 import pytest
 from anthropic.types import (
     CitationsDelta,
@@ -16,7 +20,6 @@ from anthropic.types import (
     TextDelta,
 )
 from fastapi.testclient import TestClient
-from qdrant_client import QdrantClient
 
 from app.config import Settings
 from app.embeddings import HashEmbedder
@@ -94,11 +97,25 @@ class FakeLLM:
         return _FakeStream(self.events)
 
 
+_server = None
+
+
+def database_url() -> str:
+    """Start the throwaway PostgreSQL server on first use; reuse it afterwards."""
+    global _server
+    if _server is None:
+        _server = pixeltable_pgserver.get_server(tempfile.mkdtemp(prefix="docqa-pg-"))
+    return _server.get_uri()
+
+
+def new_store(dim: int = HashEmbedder().dim, schema: str | None = None) -> VectorStore:
+    return VectorStore(database_url(), dim, schema or f"test_{uuid.uuid4().hex[:12]}")
+
+
 def make_settings(**overrides) -> Settings:
     values = {
         "anthropic_api_key": "",
         "embedding_provider": "hash",
-        "qdrant_path": ":memory:",
         "static_dir": "/nonexistent",
         "top_k": 3,
     }
@@ -107,9 +124,9 @@ def make_settings(**overrides) -> Settings:
 
 def make_app(llm=None, **overrides):
     settings = make_settings(**overrides)
-    embedder = HashEmbedder()
-    store = VectorStore(QdrantClient(":memory:"), settings.collection, embedder.dim)
-    return create_app(settings=settings, embedder=embedder, store=store, llm=llm)
+    return create_app(
+        settings=settings, embedder=HashEmbedder(), store=new_store(), llm=llm
+    )
 
 
 @pytest.fixture

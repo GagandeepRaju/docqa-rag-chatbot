@@ -1,5 +1,6 @@
 """FastAPI application: document upload, retrieval and streaming chat."""
 
+import asyncio
 import json
 import logging
 import re
@@ -7,6 +8,7 @@ import time
 import uuid
 from collections import defaultdict, deque
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +27,7 @@ from .config import Settings, get_settings
 from .embeddings import Embedder, build_embedder
 from .pdf import PdfError, extract_pages
 from .rag import stream_answer
-from .store import Document, VectorStore, build_client
+from .store import Document, VectorStore
 
 logger = logging.getLogger("docqa")
 
@@ -88,17 +90,36 @@ def create_app(
     """Build the app. Dependencies can be injected, which the tests rely on."""
     settings = settings or get_settings()
     embedder = embedder or build_embedder(settings)
-    store = store or VectorStore(
-        build_client(settings),
-        settings.collection,
-        embedder.dim,
-        create_indexes=bool(settings.qdrant_url),
-    )
+    store = store or VectorStore(settings.database_url, embedder.dim, settings.db_schema)
     if llm is None and settings.anthropic_api_key:
         llm = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
     limiter = RateLimiter(settings.chat_limit_per_hour)
 
-    app = FastAPI(title="DocQA", version="1.0.0")
+    async def purge_expired_documents() -> None:
+        """Delete documents past the retention period, now and every 10 minutes."""
+        while True:
+            try:
+                removed = await run_in_threadpool(
+                    store.purge_expired, settings.retention_hours
+                )
+                if removed:
+                    logger.info("Deleted %d expired document(s)", removed)
+            except Exception:
+                logger.exception("Could not delete expired documents")
+            await asyncio.sleep(600)
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        task = (
+            asyncio.create_task(purge_expired_documents())
+            if settings.retention_hours > 0
+            else None
+        )
+        yield
+        if task:
+            task.cancel()
+
+    app = FastAPI(title="DocQA", version="1.1.0", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origin_list,
@@ -148,6 +169,7 @@ def create_app(
                 "max_upload_mb": settings.max_upload_mb,
                 "max_pages": settings.max_pages,
                 "max_docs": settings.max_docs_per_session,
+                "retention_hours": settings.retention_hours,
             },
         }
 

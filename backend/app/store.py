@@ -1,22 +1,22 @@
-"""Vector store backed by Qdrant.
+"""Vector store on PostgreSQL with the pgvector extension.
 
-Every chunk is one Qdrant point. Document metadata is denormalised onto the
-chunk payloads, so Qdrant is the single source of truth: listing a session's
-documents is a filtered scroll over each document's first chunk. That keeps
-the app correct on hosts with an ephemeral disk when Qdrant Cloud is used.
+Everything lives in one schema (default `docqa`), so the same PostgreSQL
+database can be shared with other applications, each in its own schema.
 
 All data is scoped by a session id so visitors to a public demo never see
-each other's uploads.
+each other's uploads, and documents older than the retention period are
+deleted by `purge_expired`.
 """
 
-import threading
-import uuid
-from dataclasses import asdict, dataclass
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
 
-from qdrant_client import QdrantClient, models
+from psycopg import errors, sql
+from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 from .chunking import Chunk
-from .config import Settings
 
 
 @dataclass(frozen=True)
@@ -39,64 +39,98 @@ class Hit:
     score: float
 
 
-def build_client(settings: Settings) -> QdrantClient:
-    if settings.qdrant_url:
-        return QdrantClient(
-            url=settings.qdrant_url, api_key=settings.qdrant_api_key or None
-        )
-    if settings.qdrant_path == ":memory:":
-        return QdrantClient(":memory:")
-    return QdrantClient(path=settings.qdrant_path)
+def _vector(values: list[float]) -> str:
+    """pgvector's text form, e.g. "[0.1,0.2]"; cast with ::vector in SQL."""
+    return "[" + ",".join(f"{v:.7g}" for v in values) + "]"
 
 
 class VectorStore:
-    def __init__(
-        self,
-        client: QdrantClient,
-        collection: str,
-        dim: int,
-        create_indexes: bool = False,
-    ) -> None:
-        self._client = client
-        self._collection = collection
-        # Embedded Qdrant is not safe for concurrent use from several threads.
-        self._lock = threading.Lock()
-        self._ensure_collection(dim, create_indexes)
-
-    def _ensure_collection(self, dim: int, create_indexes: bool) -> None:
-        if self._client.collection_exists(self._collection):
-            existing = self._client.get_collection(
-                self._collection
-            ).config.params.vectors.size
-            if existing != dim:
-                raise RuntimeError(
-                    f"Collection {self._collection!r} stores {existing}-dimensional "
-                    f"vectors but the configured embedding model produces {dim}. "
-                    "Use a new COLLECTION name or delete the old data."
-                )
-            return
-        self._client.create_collection(
-            self._collection,
-            vectors_config=models.VectorParams(
-                size=dim, distance=models.Distance.COSINE
-            ),
+    def __init__(self, database_url: str, dim: int, schema: str = "docqa") -> None:
+        self._schema = sql.Identifier(schema)
+        self._pool = ConnectionPool(
+            database_url,
+            min_size=1,
+            max_size=4,
+            open=True,
+            kwargs={"row_factory": dict_row},
         )
-        # Payload indexes make filtered search fast on a Qdrant server and are
-        # required by clusters running in strict mode. Embedded mode ignores
-        # them, so they are only requested for a remote Qdrant.
-        if create_indexes:
-            for field, schema in (
-                ("session_id", models.PayloadSchemaType.KEYWORD),
-                ("doc_id", models.PayloadSchemaType.KEYWORD),
-                ("chunk_index", models.PayloadSchemaType.INTEGER),
-            ):
-                self._client.create_payload_index(
-                    self._collection, field_name=field, field_schema=schema
-                )
+        self._migrate(schema, dim)
 
-    @staticmethod
-    def _match(key: str, value) -> models.FieldCondition:
-        return models.FieldCondition(key=key, match=models.MatchValue(value=value))
+    def close(self) -> None:
+        self._pool.close()
+
+    def _q(self, query: str) -> sql.Composed:
+        """Fill `{s}` in a query with the schema name, safely quoted."""
+        return sql.SQL(query).format(s=self._schema)
+
+    def _migrate(self, schema: str, dim: int) -> None:
+        with self._pool.connection() as conn:
+            try:
+                conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+            except errors.InsufficientPrivilege as exc:
+                raise RuntimeError(
+                    "The pgvector extension is not installed in this database and "
+                    "this user may not create it. Ask a database administrator to "
+                    "run: CREATE EXTENSION vector;"
+                ) from exc
+            conn.execute(self._q("CREATE SCHEMA IF NOT EXISTS {s}"))
+            conn.execute(
+                self._q(
+                    """
+                    CREATE TABLE IF NOT EXISTS {s}.documents (
+                        id          text PRIMARY KEY,
+                        session_id  text NOT NULL,
+                        filename    text NOT NULL,
+                        pages       integer NOT NULL,
+                        chunks      integer NOT NULL,
+                        uploaded_at timestamptz NOT NULL
+                    )
+                    """
+                )
+            )
+            conn.execute(
+                sql.SQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS {s}.chunks (
+                        document_id text NOT NULL
+                            REFERENCES {s}.documents (id) ON DELETE CASCADE,
+                        chunk_index integer NOT NULL,
+                        session_id  text NOT NULL,
+                        page        integer NOT NULL,
+                        sentences   jsonb NOT NULL,
+                        headings    jsonb NOT NULL,
+                        embedding   vector({dim}) NOT NULL,
+                        PRIMARY KEY (document_id, chunk_index)
+                    )
+                    """
+                ).format(s=self._schema, dim=sql.Literal(dim))
+            )
+            # Searches always filter by session, which keeps the candidate set
+            # small enough for an exact scan. Add an HNSW index on `embedding`
+            # if a single session ever holds a very large number of chunks.
+            conn.execute(
+                self._q(
+                    "CREATE INDEX IF NOT EXISTS documents_session_idx "
+                    "ON {s}.documents (session_id)"
+                )
+            )
+            conn.execute(
+                self._q(
+                    "CREATE INDEX IF NOT EXISTS chunks_session_idx "
+                    "ON {s}.chunks (session_id)"
+                )
+            )
+            existing = conn.execute(
+                "SELECT atttypmod AS dim FROM pg_attribute "
+                "WHERE attrelid = %s::regclass AND attname = 'embedding'",
+                (f'"{schema}".chunks',),
+            ).fetchone()["dim"]
+        if existing != dim:
+            raise RuntimeError(
+                f"Schema {schema!r} stores {existing}-dimensional vectors but the "
+                f"configured embedding model produces {dim}. Use a new DB_SCHEMA "
+                "or drop the old tables."
+            )
 
     def add_document(
         self,
@@ -105,60 +139,72 @@ class VectorStore:
         chunks: list[Chunk],
         vectors: list[list[float]],
     ) -> None:
-        points = [
-            models.PointStruct(
-                id=str(uuid.uuid4()),
-                vector=vector,
-                payload={
-                    "session_id": session_id,
-                    "doc_id": document.id,
-                    "chunk_index": chunk.index,
-                    "page": chunk.page,
-                    "sentences": list(chunk.sentences),
-                    "headings": list(chunk.headings),
-                    "document": asdict(document),
-                },
+        rows = [
+            (
+                document.id,
+                chunk.index,
+                session_id,
+                chunk.page,
+                json.dumps(chunk.sentences),
+                json.dumps(chunk.headings),
+                _vector(vector),
             )
             for chunk, vector in zip(chunks, vectors, strict=True)
         ]
-        with self._lock:
-            for start in range(0, len(points), 128):
-                self._client.upsert(self._collection, points=points[start : start + 128])
+        # One transaction: a document is stored with all its chunks or not at all.
+        with self._pool.connection() as conn:
+            conn.execute(
+                self._q(
+                    "INSERT INTO {s}.documents "
+                    "(id, session_id, filename, pages, chunks, uploaded_at) "
+                    "VALUES (%s, %s, %s, %s, %s, %s)"
+                ),
+                (
+                    document.id,
+                    session_id,
+                    document.filename,
+                    document.pages,
+                    document.chunks,
+                    document.uploaded_at,
+                ),
+            )
+            with conn.cursor() as cursor:
+                cursor.executemany(
+                    self._q(
+                        "INSERT INTO {s}.chunks (document_id, chunk_index, session_id, "
+                        "page, sentences, headings, embedding) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s::vector)"
+                    ),
+                    rows,
+                )
 
     def list_documents(self, session_id: str) -> list[Document]:
-        scroll_filter = models.Filter(
-            must=[self._match("session_id", session_id), self._match("chunk_index", 0)]
-        )
-        documents: list[Document] = []
-        offset = None
-        with self._lock:
-            while True:
-                points, offset = self._client.scroll(
-                    self._collection,
-                    scroll_filter=scroll_filter,
-                    limit=64,
-                    offset=offset,
-                    with_payload=True,
-                )
-                documents += [Document(**p.payload["document"]) for p in points]
-                if offset is None:
-                    break
-        return sorted(documents, key=lambda d: d.uploaded_at)
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                self._q(
+                    "SELECT id, filename, pages, chunks, uploaded_at "
+                    "FROM {s}.documents WHERE session_id = %s ORDER BY uploaded_at, id"
+                ),
+                (session_id,),
+            ).fetchall()
+        return [
+            Document(
+                id=row["id"],
+                filename=row["filename"],
+                pages=row["pages"],
+                chunks=row["chunks"],
+                uploaded_at=row["uploaded_at"].astimezone(UTC).isoformat(timespec="seconds"),
+            )
+            for row in rows
+        ]
 
     def delete_document(self, session_id: str, doc_id: str) -> bool:
-        selector = models.Filter(
-            must=[self._match("session_id", session_id), self._match("doc_id", doc_id)]
-        )
-        with self._lock:
-            found = self._client.count(
-                self._collection, count_filter=selector, exact=True
-            ).count
-            if found:
-                self._client.delete(
-                    self._collection,
-                    points_selector=models.FilterSelector(filter=selector),
-                )
-        return bool(found)
+        with self._pool.connection() as conn:
+            deleted = conn.execute(
+                self._q("DELETE FROM {s}.documents WHERE id = %s AND session_id = %s"),
+                (doc_id, session_id),
+            ).rowcount
+        return deleted > 0
 
     def search(
         self,
@@ -167,28 +213,47 @@ class VectorStore:
         limit: int,
         doc_ids: list[str] | None = None,
     ) -> list[Hit]:
-        must: list[models.Condition] = [self._match("session_id", session_id)]
+        # `<=>` is cosine distance, so similarity is 1 minus it.
+        query = (
+            "SELECT c.document_id, d.filename, c.page, c.chunk_index, c.sentences, "
+            "c.headings, 1 - (c.embedding <=> %(v)s::vector) AS score "
+            "FROM {s}.chunks c JOIN {s}.documents d ON d.id = c.document_id "
+            "WHERE c.session_id = %(session)s"
+        )
         if doc_ids:
-            must.append(
-                models.FieldCondition(key="doc_id", match=models.MatchAny(any=doc_ids))
-            )
-        with self._lock:
-            result = self._client.query_points(
-                self._collection,
-                query=vector,
-                query_filter=models.Filter(must=must),
-                limit=limit,
-                with_payload=True,
-            )
+            query += " AND c.document_id = ANY(%(docs)s)"
+        query += " ORDER BY c.embedding <=> %(v)s::vector LIMIT %(limit)s"
+        with self._pool.connection() as conn:
+            rows = conn.execute(
+                self._q(query),
+                {
+                    "v": _vector(vector),
+                    "session": session_id,
+                    "docs": doc_ids,
+                    "limit": limit,
+                },
+            ).fetchall()
         return [
             Hit(
-                doc_id=p.payload["doc_id"],
-                filename=p.payload["document"]["filename"],
-                page=p.payload["page"],
-                chunk_index=p.payload["chunk_index"],
-                sentences=p.payload["sentences"],
-                headings=p.payload["headings"],
-                score=float(p.score),
+                doc_id=row["document_id"],
+                filename=row["filename"],
+                page=row["page"],
+                chunk_index=row["chunk_index"],
+                sentences=row["sentences"],
+                headings=row["headings"],
+                score=float(row["score"]),
             )
-            for p in result.points
+            for row in rows
         ]
+
+    def purge_expired(self, retention_hours: float, now: datetime | None = None) -> int:
+        """Delete documents (and their chunks) older than the retention period."""
+        cutoff_from = now or datetime.now(UTC)
+        with self._pool.connection() as conn:
+            return conn.execute(
+                self._q(
+                    "DELETE FROM {s}.documents "
+                    "WHERE uploaded_at < %s - make_interval(secs => %s)"
+                ),
+                (cutoff_from, retention_hours * 3600),
+            ).rowcount

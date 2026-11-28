@@ -11,8 +11,7 @@ __pycache__/
 node_modules/
 frontend/dist/
 
-# Local data: vector database and built frontend copied for the API
-data/
+# Built frontend copied for the API
 backend/static/
 
 # Editors and OS

@@ -1,8 +1,13 @@
 import type { ChatEvent, DocumentInfo, Health } from "./types";
 
-// Empty in production (the API serves the frontend) and in development (the
-// Vite proxy forwards /api). Set VITE_API_URL only when hosting them apart.
-const BASE: string = import.meta.env.VITE_API_URL ?? "";
+// API paths are resolved against the page's own address, so the app works at
+// "/" and under a path prefix such as "/docqa/" alike. Set VITE_API_URL only
+// when the API is hosted on a different origin.
+const BASE: string = import.meta.env.VITE_API_URL ?? document.baseURI;
+
+function url(path: string): string {
+  return new URL(path, BASE).toString();
+}
 
 /**
  * A random id that scopes uploads to this browser. It is remembered in
@@ -28,7 +33,7 @@ export class ApiError extends Error {}
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(BASE + path, {
+    response = await fetch(url(path), {
       ...init,
       headers: { "X-Session-Id": SESSION_ID, ...init.headers },
     });
@@ -50,25 +55,25 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
 }
 
 export async function getHealth(): Promise<Health> {
-  return (await request("/api/health")).json();
+  return (await request("api/health")).json();
 }
 
 export async function listDocuments(): Promise<DocumentInfo[]> {
-  return (await request("/api/documents")).json();
+  return (await request("api/documents")).json();
 }
 
 export async function uploadDocument(file: File): Promise<DocumentInfo> {
   const body = new FormData();
   body.append("file", file);
-  return (await request("/api/documents", { method: "POST", body })).json();
+  return (await request("api/documents", { method: "POST", body })).json();
 }
 
 export async function addSampleDocument(): Promise<DocumentInfo> {
-  return (await request("/api/documents/sample", { method: "POST" })).json();
+  return (await request("api/documents/sample", { method: "POST" })).json();
 }
 
 export async function deleteDocument(id: string): Promise<void> {
-  await request(`/api/documents/${id}`, { method: "DELETE" });
+  await request(`api/documents/${id}`, { method: "DELETE" });
 }
 
 export interface HistoryTurn {
@@ -82,7 +87,7 @@ export async function* streamChat(
   history: HistoryTurn[],
   signal: AbortSignal,
 ): AsyncGenerator<ChatEvent> {
-  const response = await request("/api/chat", {
+  const response = await request("api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question, history }),

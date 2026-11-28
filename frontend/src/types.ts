@@ -11,7 +11,12 @@ export interface Health {
   llm_configured: boolean;
   model: string;
   embeddings: string;
-  limits: { max_upload_mb: number; max_pages: number; max_docs: number };
+  limits: {
+    max_upload_mb: number;
+    max_pages: number;
+    max_docs: number;
+    retention_hours: number;
+  };
 }
 
 /** A passage retrieved for a question. `sentences` is what Claude can cite. */

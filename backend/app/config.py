@@ -22,13 +22,13 @@ class Settings(BaseSettings):
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_cache_dir: str = ""
 
-    # --- Vector database (Qdrant) --------------------------------------------
-    # Leave QDRANT_URL empty to use Qdrant's embedded on-disk mode.
-    # Set it (plus QDRANT_API_KEY) to use a Qdrant server or Qdrant Cloud.
-    qdrant_url: str = ""
-    qdrant_api_key: str = ""
-    qdrant_path: str = "./data/qdrant"
-    collection: str = "docqa_chunks"
+    # --- Database (PostgreSQL with the pgvector extension) --------------------
+    # The app keeps its tables in its own schema, so one database can be
+    # shared with other applications.
+    database_url: str = "postgresql://postgres:postgres@localhost:5432/portfolio"
+    db_schema: str = "docqa"
+    # Uploaded documents are deleted after this many hours. 0 keeps them.
+    retention_hours: float = 24
 
     # --- Retrieval -----------------------------------------------------------
     top_k: int = 6

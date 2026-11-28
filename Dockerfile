@@ -13,7 +13,6 @@ FROM python:3.13-slim
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     EMBEDDING_CACHE_DIR=/app/models \
-    QDRANT_PATH=/app/data/qdrant \
     STATIC_DIR=/app/static
 WORKDIR /app
 
@@ -28,11 +27,9 @@ COPY backend/app ./app
 COPY backend/sample/sample-handbook.pdf ./sample/sample-handbook.pdf
 COPY --from=frontend /frontend/dist ./static
 
-RUN useradd --create-home appuser \
-    && mkdir -p /app/data \
-    && chown -R appuser /app/data /app/models
+RUN useradd --create-home appuser && chown -R appuser /app/models
 USER appuser
 
 EXPOSE 8000
-# Hosts such as Render provide the port to listen on in $PORT.
+# Some hosts provide the port to listen on in $PORT.
 CMD ["sh", "-c", "uvicorn app.server:app --host 0.0.0.0 --port ${PORT:-8000}"]
