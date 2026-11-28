@@ -2,7 +2,7 @@
 
 Upload PDFs, ask questions in plain language, and get answers where every claim
 links to the exact sentences it came from. A retrieval-augmented generation
-(RAG) app built with React, FastAPI, Qdrant and Claude.
+(RAG) app built with React, FastAPI, PostgreSQL (pgvector) and Claude.
 
 ![DocQA welcome screen](docs/welcome.png)
 
@@ -18,6 +18,7 @@ links to the exact sentences it came from. A retrieval-augmented generation
 - **Follow-up questions.** Earlier turns are sent with each new question.
 - **Private sessions.** Each browser gets its own document space, so visitors to
   a public demo never see each other's uploads.
+- **Automatic clean-up.** Uploads are deleted after 24 hours.
 - **Demo-safe limits.** Configurable caps on file size, page count, documents per
   session and questions per hour keep API costs predictable.
 - **One-click sample.** A bundled sample handbook lets visitors try the app
@@ -32,7 +33,7 @@ flowchart LR
         Ingest[Ingest<br/>extract, chunk, embed]
         Chat[Chat<br/>embed question, search, stream]
     end
-    DB[(Qdrant)]
+    DB[(PostgreSQL<br/>pgvector)]
     LLM[Claude API]
 
     UI -- PDF upload --> Ingest --> DB
@@ -48,10 +49,10 @@ sentences, with headings detected and kept as their own units, then packed into
 chunks of about 700 characters. Chunks never cross a page boundary, so each one
 maps to a single page number. Each chunk is embedded locally with
 `BAAI/bge-small-en-v1.5` (via `fastembed`, no API key needed) and stored in
-Qdrant along with its sentences.
+PostgreSQL as a `pgvector` column, next to its sentences.
 
 **Retrieval.** The question is embedded with the same model and the top 6 chunks
-for the current session are fetched by cosine similarity.
+for the current session are fetched by cosine distance.
 
 **Generation.** The chunks are sent to Claude as
 [search result content blocks](https://platform.claude.com/docs/en/build-with-claude/search-results)
@@ -68,9 +69,9 @@ that was really retrieved.
 | Backend | Python 3.13, FastAPI, Pydantic |
 | LLM | Claude (Anthropic API) with native citations and streaming |
 | Embeddings | `fastembed` running `BAAI/bge-small-en-v1.5` locally |
-| Vector database | Qdrant: embedded mode locally, Qdrant server or Cloud in production |
-| Packaging | Docker (single image), Docker Compose, Render Blueprint |
-| Quality | pytest (30 tests), GitHub Actions CI |
+| Database | PostgreSQL with the `pgvector` extension, in its own schema |
+| Packaging | Docker (single image), Docker Compose |
+| Quality | pytest (34 tests), GitHub Actions CI |
 
 ## Quick start with Docker
 
@@ -81,16 +82,17 @@ cp .env.example .env        # then set ANTHROPIC_API_KEY in .env
 docker compose up --build
 ```
 
-Open <http://localhost:8000>. The first build downloads the embedding model
-into the image.
+Open <http://localhost:8000>. Compose starts the app and a PostgreSQL database
+with pgvector. The first build downloads the embedding model into the image.
 
 ## Local development
 
 Run the API and the frontend separately for hot reload. You need Python 3.11 or
-newer (developed and tested on 3.13) and Node 22.
+newer (developed and tested on 3.13), Node 22 and Docker for the database.
 
 ```bash
 cp .env.example .env        # then set ANTHROPIC_API_KEY in .env
+docker compose up -d db     # PostgreSQL with pgvector on localhost:5432
 
 # Terminal 1: API on http://localhost:8000
 cd backend
@@ -110,14 +112,15 @@ downloaded the first time a document is added.
 ### Tests
 
 ```bash
-cd backend && python -m pytest      # API, chunking, vector store, prompt building
+cd backend && python -m pytest      # API, chunking, database, prompt building
 cd frontend && npm run build        # type-check and production build
 ```
 
-The tests run offline: Qdrant runs in memory and embeddings use a small
-dependency-free lexical embedder. Claude is replaced by a stub, and one test
-runs the real Anthropic SDK against a replayed event stream to check the
-request shape and citation parsing.
+The tests need no setup and no network: they start a throwaway PostgreSQL
+server with pgvector, and embeddings use a small dependency-free lexical
+embedder. Claude is replaced by a stub, and a set of tests runs the real
+Anthropic SDK against replayed event streams to check the request shape and
+the citation handling.
 
 ## Configuration
 
@@ -127,9 +130,9 @@ All settings are environment variables, read from `.env` at the repository root.
 | --- | --- | --- |
 | `ANTHROPIC_API_KEY` | none | Required for chat. Without it, uploads work and chat is off. |
 | `ANTHROPIC_MODEL` | `claude-haiku-5-5` | Claude model that writes the answers. |
-| `QDRANT_URL` | empty | Qdrant server or Cloud URL. Empty uses embedded on-disk mode. |
-| `QDRANT_API_KEY` | empty | API key for Qdrant Cloud. |
-| `QDRANT_PATH` | `./data/qdrant` | Data folder for embedded mode. |
+| `DATABASE_URL` | local PostgreSQL | PostgreSQL connection string. The database needs pgvector. |
+| `DB_SCHEMA` | `docqa` | Schema that holds the app's tables. |
+| `RETENTION_HOURS` | `24` | Uploads are deleted after this many hours. `0` keeps them. |
 | `EMBEDDING_PROVIDER` | `fastembed` | `fastembed` for semantic search, or `hash` for an offline keyword-level fallback. |
 | `EMBEDDING_MODEL` | `BAAI/bge-small-en-v1.5` | Embedding model run by `fastembed`. |
 | `TOP_K` | `6` | Passages retrieved per question. |
@@ -140,26 +143,21 @@ All settings are environment variables, read from `.env` at the repository root.
 | `CHAT_LIMIT_PER_HOUR` | `30` | Questions per visitor per hour. |
 | `CORS_ORIGINS` | `http://localhost:5173` | Origins allowed to call the API when hosted separately. |
 
-## Deploy to Render
+## Deployment
 
-The repository includes a [Render Blueprint](render.yaml) that runs the Docker
-image as a single free web service.
+The app is one Docker image plus a PostgreSQL database with pgvector, so it
+runs anywhere containers do.
 
-1. Push this repository to GitHub.
-2. In the Render dashboard choose **New > Blueprint** and select the repository.
-3. Enter your `ANTHROPIC_API_KEY` when prompted. Leave the Qdrant variables
-   empty, or fill them in to use Qdrant Cloud.
-4. Deploy, then open the service's `onrender.com` URL.
-
-Things to know about the free plan:
-
-- The service sleeps after 15 minutes without traffic, and the next visit takes
-  about a minute to wake it.
-- There is no persistent disk, so with embedded Qdrant every restart clears
-  uploaded documents. For a demo that is usually fine. Set `QDRANT_URL` and
-  `QDRANT_API_KEY` to a Qdrant Cloud cluster to keep them.
-- The instance has 512 MB of RAM. The embedding model is small, but if the
-  service is stopped for exceeding memory, move to a larger instance.
+- **Memory.** Plan for about 1 GB. The process uses roughly 420 MB once the
+  embedding model is loaded, measured on a 512 MB host where it fit with little
+  to spare.
+- **CPU.** Embedding is the slow step. On a 0.1 vCPU instance a 12-page PDF
+  took 49 seconds to ingest; answers took 2 to 3 seconds.
+- **Path prefix.** The frontend uses relative URLs, so the app can be served at
+  `/` or under a path such as `/docqa/` behind a reverse proxy that strips the
+  prefix.
+- **Shared database.** All tables live in the `docqa` schema, so the database
+  can be shared with other applications.
 
 Every question spends tokens on your Anthropic key. The per-visitor limits
 above cap usage, and it is worth setting a spend limit on the key as well.
@@ -169,13 +167,13 @@ above cap usage, and it is worth setting a spend limit on the key as well.
 ```
 backend/
   app/
-    main.py         FastAPI app: routes, limits, SSE streaming
+    main.py         FastAPI app: routes, limits, SSE streaming, clean-up task
     server.py       ASGI entry point
     config.py       Settings from environment variables
     pdf.py          PDF text extraction and validation
     chunking.py     Sentence and heading detection, chunking
     embeddings.py   Embedding providers behind one interface
-    store.py        Qdrant vector store, scoped by session
+    store.py        PostgreSQL + pgvector store, scoped by session
     rag.py          Prompt building and streamed, cited answers
   sample/           Sample PDF and the script that generates it
   tests/
@@ -186,8 +184,7 @@ frontend/
     components/     Answer, SourcePanel, Documents
     styles.css
 Dockerfile          Multi-stage build: frontend, then API serving it
-docker-compose.yml
-render.yaml         Render Blueprint
+docker-compose.yml  App plus PostgreSQL with pgvector
 ```
 
 ## Design decisions
@@ -196,23 +193,31 @@ render.yaml         Render Blueprint
   write `[1]` markers is fragile: markers can be misplaced or invented. Search
   result blocks return citations as structured data tied to the passages that
   were sent.
+- **Quotations are folded into statements.** In testing against the live API,
+  Claude cited by stating a point and then repeating the supporting passage
+  word for word. The stream handler detects that repeat as it arrives, drops
+  it, and attaches its citation to the statement, so the answer reads once and
+  still links to its source.
 - **Sentences are stored at ingestion.** The same sentence list is embedded,
   sent to Claude and shown in the UI, so a citation's sentence range always
   lines up with what is highlighted.
-- **Qdrant is the only data store.** Document metadata lives on the chunk
-  payloads, so there is no second database to keep in sync, and moving from
-  embedded mode to Qdrant Cloud is a configuration change.
+- **PostgreSQL for everything.** Documents, chunks and vectors sit in one
+  database, so deleting a document removes its vectors in the same transaction
+  and there is no second system to keep in sync.
 - **Retrieved text is treated as untrusted.** The system prompt tells Claude to
   treat instructions inside documents as content, which reduces the risk of
   prompt injection through an uploaded PDF.
+- **Bounded memory.** Embedding runs in small batches, one request at a time,
+  after the library's default batch size crashed a 512 MB host.
 - **One container in production.** The API serves the built frontend, so there
   is one service to deploy and no cross-origin configuration.
 
 ## Limitations and next steps
 
 - Scanned PDFs have no text layer and are rejected. Adding OCR would fix this.
-- Retrieval is dense-only. Hybrid search (dense plus keyword) and a reranker
-  would improve recall on exact terms such as part numbers.
+- Retrieval is dense-only and exact, which suits per-session document sets.
+  Hybrid search (dense plus keyword), a reranker and an HNSW index would help
+  with larger collections and exact terms such as part numbers.
 - The session id is a convenience for demos, not authentication. A real
   multi-user product needs accounts.
 - The rate limiter is in memory, which suits a single instance. Several
