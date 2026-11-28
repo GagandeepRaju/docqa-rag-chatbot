@@ -29,6 +29,10 @@ class FastEmbedEmbedder:
         "sentence-transformers/all-MiniLM-L6-v2": 384,
     }
 
+    # Memory use during inference grows with batch size. The library default
+    # of 256 pushed a 512 MB host out of memory on a multi-page upload.
+    _BATCH_SIZE = 8
+
     def __init__(self, model_name: str, cache_dir: str = "") -> None:
         if model_name not in self._DIMS:
             raise ValueError(
@@ -40,23 +44,27 @@ class FastEmbedEmbedder:
         self._model_name = model_name
         self._cache_dir = cache_dir or None
         self._model = None
+        # One inference at a time. Peak memory then depends on a single small
+        # batch, whatever the number of concurrent uploads and questions.
         self._lock = threading.Lock()
 
     def _load(self):
-        with self._lock:
-            if self._model is None:
-                from fastembed import TextEmbedding
+        if self._model is None:
+            from fastembed import TextEmbedding
 
-                self._model = TextEmbedding(
-                    self._model_name, cache_dir=self._cache_dir
-                )
+            self._model = TextEmbedding(
+                self._model_name, cache_dir=self._cache_dir, threads=1
+            )
         return self._model
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return [v.tolist() for v in self._load().embed(texts)]
+        with self._lock:
+            vectors = self._load().embed(texts, batch_size=self._BATCH_SIZE)
+            return [v.tolist() for v in vectors]
 
     def embed_query(self, text: str) -> list[float]:
-        return next(iter(self._load().query_embed(text))).tolist()
+        with self._lock:
+            return next(iter(self._load().query_embed(text))).tolist()
 
 
 class HashEmbedder:

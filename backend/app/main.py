@@ -63,6 +63,18 @@ class RateLimiter:
         return True
 
 
+def memory_mb() -> int | None:
+    """Resident memory of this process in MB (Linux only), for the health check."""
+    try:
+        with open("/proc/self/status") as status:
+            for line in status:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        pass
+    return None
+
+
 def sse(event: dict[str, Any]) -> str:
     return f"data: {json.dumps(event)}\n\n"
 
@@ -131,6 +143,7 @@ def create_app(
             "llm_configured": llm is not None,
             "model": settings.anthropic_model,
             "embeddings": embedder.name,
+            "memory_mb": memory_mb(),
             "limits": {
                 "max_upload_mb": settings.max_upload_mb,
                 "max_pages": settings.max_pages,
