@@ -13,7 +13,9 @@ class Settings(BaseSettings):
     # --- LLM -----------------------------------------------------------------
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-haiku-5-5"
-    max_answer_tokens: int = 1024
+    # An upper bound that must also cover the model's reasoning. Live answers
+    # used 220 to 620 tokens, so 1024 left little margin.
+    max_answer_tokens: int = 2000
 
     # --- Embeddings ----------------------------------------------------------
     # "fastembed" runs a small ONNX model locally (no API key needed).
