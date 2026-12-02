@@ -231,3 +231,7 @@ docker-compose.yml  App plus PostgreSQL with pgvector
   instances would need a shared store such as Redis.
 - The embedding model is English-focused. `EMBEDDING_MODEL` can be changed, but
   only to the models listed in `backend/app/embeddings.py`.
+
+## License
+
+Released under the [MIT License](LICENSE).
