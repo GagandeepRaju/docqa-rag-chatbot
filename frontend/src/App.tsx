@@ -221,6 +221,9 @@ export default function App() {
           <span className="brand-mark" aria-hidden="true" />
           DocQA
         </p>
+        <a className="home-link" href="../">
+          Gagandeep Raju's portfolio
+        </a>
         {documents.length > 0 && (
           <Documents
             documents={documents}
